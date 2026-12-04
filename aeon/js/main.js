@@ -119,6 +119,13 @@ function init() {
   document.getElementById('randomize-seed').addEventListener('click', () => {
     document.getElementById('world-seed').value = Math.floor(Math.random() * 999999);
   });
+  const qmBtn = document.getElementById('quick-match-btn');
+  if (qmBtn) qmBtn.addEventListener('click', quickMatch);
+  const detBtn = document.getElementById('detail-toggle');
+  if (detBtn) detBtn.addEventListener('click', () => {
+    const on = document.querySelector('.setup-grid').classList.toggle('detailed');
+    detBtn.classList.toggle('on', on);
+  });
   const rndBtn = document.getElementById('randomize-btn');
   if (rndBtn) rndBtn.addEventListener('click', randomizeTeams);
   document.querySelectorAll('.side-randomize-btn').forEach(btn => {

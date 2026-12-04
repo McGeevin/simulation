@@ -42,6 +42,7 @@ const AeonMenu = {
         <h1 class="menu-title">AEON</h1>
         <p class="menu-tag">Forge a civilization. Outlast the Convergence. Leave a legend.</p>
         <div class="menu-buttons">
+          <button class="menu-btn menu-quick" data-act="quick">⚡ Quick Match<small>Random civilizations, straight into the sim</small></button>
           <button class="menu-btn" data-act="newgame">New Game</button>
           <button class="menu-btn" data-act="options">Options</button>
           <button class="menu-btn" id="menu-history-btn" data-act="history">World History</button>
@@ -133,6 +134,7 @@ const AeonMenu = {
       if (mode === 'ironman') { this._startIronman(); return; }
       if (mode === 'legacy') { this._openLegacyBriefing(); return; }
       if (mode === 'campaign') { this._startCampaign(); return; }
+      if (act === 'quick') { this._startQuick(); return; }
       if (act === 'newgame') this._showPanel('menu-newgame');
       else if (act === 'options') { this._syncOptionsUI(); this._showPanel('menu-options'); }
       else if (act === 'history') this._openHistory();
@@ -181,6 +183,14 @@ const AeonMenu = {
     if (menu) menu.classList.remove('active');
     showScreen('setup-screen');
     this._showPanel(null);
+  },
+
+  _startQuick() {
+    gameConfig.mode = 'sandbox';
+    const menu = document.getElementById('menu-screen');
+    if (menu) menu.classList.remove('active');
+    this._showPanel(null);
+    quickMatch();
   },
 
   _startIronman() {

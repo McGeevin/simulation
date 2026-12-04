@@ -155,7 +155,39 @@ function describeOption(field, item) {
           <div class="opt-stats">${stats || '<span class="sl sl-neutral">Balanced</span>'}</div>${extra}`;
 }
 
+// Net effect of a whole build: multiplies every mod from race, focus,
+// government and biome, then lists the biggest boosts and penalties.
+// Purely derived from the data tables — nothing hard-coded.
+function buildProfileHTML(panel) {
+  const picks = [['race', RACES], ['focus', FOCUSES], ['government', GOVERNMENTS], ['biome', BIOMES]];
+  const net = {};
+  for (const [f, src] of picks) {
+    const sel = panel.querySelector(`[data-field="${f}"]`);
+    const item = sel && src[sel.value];
+    if (!item) continue;
+    for (const [k, v] of Object.entries(item.mods || {})) net[k] = (net[k] || 1) * v;
+    if (f === 'race' && item.popCapMod) net.popCapMod = (net.popCapMod || 1) * item.popCapMod;
+  }
+  const rows = Object.entries(net)
+    .map(([k, v]) => ({ k, v, pct: Math.round((v - 1) * 100) }))
+    .filter(r => r.pct !== 0 && STAT_META[r.k] && STAT_META[r.k].dir !== 0);
+  const ups = rows.filter(r => r.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 4);
+  const downs = rows.filter(r => r.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 4);
+  const chip = r => statLineHTML(STAT_META[r.k].label, r.v);
+  return `<div class="bp-title">Build profile</div>
+    <div class="bp-row">${ups.map(chip).join('') || '<span class="sl sl-neutral">No standout strengths</span>'}</div>
+    <div class="bp-row">${downs.map(chip).join('') || '<span class="sl sl-neutral">No real weaknesses</span>'}</div>`;
+}
+
 function updateHints(panel) {
+  let bp = panel.querySelector('.build-profile');
+  if (!bp) {
+    bp = document.createElement('div');
+    bp.className = 'build-profile';
+    panel.appendChild(bp);
+  }
+  bp.innerHTML = buildProfileHTML(panel);
+
   const fields = ['race', 'focus', 'government', 'weapon', 'biome'];
   const sources = { race: RACES, focus: FOCUSES, government: GOVERNMENTS, weapon: WEAPONS, biome: BIOMES };
   for (const f of fields) {
@@ -1007,6 +1039,16 @@ function randomizeSide(side) {
   setF('weapon', weapon);
   setF('biome', biome);
   updateHints(panel);
+}
+
+// One-click start: random civilizations + random seed, current world settings.
+function quickMatch() {
+  randomizeTeams();
+  const seed = document.getElementById('world-seed');
+  if (seed) seed.value = Math.floor(Math.random() * 1e9);
+  if (typeof gameConfig !== 'undefined') gameConfig.mode = 'sandbox';
+  showScreen('setup-screen');
+  startSim();
 }
 
 function randomizeTeams() {
