@@ -10,6 +10,11 @@
 // still explainable on the aftermath screen. A chronicle is recorded for the
 // Legacy system.
 //
+// FAIRNESS: every civ that is not the human's gets the very same choices
+// (sabotage, arm, surplus allocation, Coalition / Duel / Last Stand) made for
+// it by an AI that leans on its doctrine, and the same buffs/penalties apply
+// to it. The player is no longer the only side that can prepare.
+//
 // Disabled (or in a deterministic multiplayer replay) → the original final
 // battle runs untouched.
 // ============================================================
@@ -26,6 +31,8 @@ const ConvergenceSystem = {
   stability: 50,         // Civilian Stability   (0..100)
   _modalOpen: false,
   chronicle: null,       // accumulates phase notes for the Legacy system
+  aiState: null,         // { side: { readiness, stability } } for every non-player civ
+  _aiMods: null,         // { side: { armyMult, moraleBonus } } during the final battle
 
   init() {
     const maxY = (typeof Game !== 'undefined' && Game.maxYear) ? Game.maxYear : 1000;
@@ -35,7 +42,12 @@ const ConvergenceSystem = {
     this.readiness = 50;
     this.stability = 50;
     this._modalOpen = false;
-    this.chronicle = { phases: [], allocations: 0 };
+    this.chronicle = { phases: [], allocations: 0, rivals: [] };
+    this.aiState = {};
+    this._aiMods = {};
+    if (typeof Game !== 'undefined' && Game.civs) {
+      for (const r of aeonRivals()) this.aiState[r.side] = { readiness: 50, stability: 50 };
+    }
 
     // Warnings at 75/80/85/90/95%; allocations every 2.5% from 70%.
     this.warningYears = new Set([0.75, 0.80, 0.85, 0.90, 0.95].map(f => Math.round(maxY * f)));
@@ -106,7 +118,7 @@ const ConvergenceSystem = {
         { label: 'Court an ally', hint: 'Spend gold to win a friend for the end', effect: { _conv: 'ally' } },
         { label: 'Accelerate your own war machine', hint: 'Readiness up, stability down', effect: { _conv: 'arm' } },
       ],
-    }, (idx, choice) => { this._applyWarningChoice(choice, year); aeonResumeSim(); });
+    }, (idx, choice) => { this._applyWarningChoice(choice, year); this._aiWarnings(year); aeonResumeSim(); });
   },
 
   _applyWarningChoice(choice, year) {
@@ -139,7 +151,7 @@ const ConvergenceSystem = {
         { label: 'To the people', hint: 'Civilian stability ↑, readiness ↓', effect: { _alloc: 'civ' } },
         { label: 'Split it evenly', hint: 'A little of both', effect: { _alloc: 'bal' } },
       ],
-    }, (idx, choice) => { this._applyAllocation(choice, year); aeonResumeSim(); });
+    }, (idx, choice) => { this._applyAllocation(choice, year); this._aiAllocations(year); aeonResumeSim(); });
   },
 
   _applyAllocation(choice, year) {
@@ -158,6 +170,63 @@ const ConvergenceSystem = {
       this.stability = Math.min(100, this.stability + 3);
     }
     this._updateHud(year);
+  },
+
+  // ── Unattended sides: the AI makes the same choices ─────────
+  // Every non-player civ gets its own readiness / stability and picks from the
+  // same menus as the player, steered by its doctrine. Same numbers, same buffs.
+  _aiDoctrine(civ) { return (typeof AiDoctrines !== 'undefined') ? AiDoctrines.get(civ) : null; },
+
+  _aiWarnings(year) {
+    const rng = this._rng();
+    for (const civ of aeonRivals()) {
+      const st = this.aiState[civ.side];
+      if (!st) continue;
+      const d = this._aiDoctrine(civ);
+      const aggr = d ? d.aggression : 0.5;
+      // Aggressive doctrines favour sabotage; the rest favour arming.
+      const kind = rng.next() < (0.25 + aggr * 0.45) ? 'sabotage' : 'arm';
+      if (kind === 'sabotage') {
+        const targets = Game.civs.filter(c => c !== civ);
+        if (!targets.length) continue;
+        const target = rng.pick(targets);
+        target.army = Math.max(0, Math.floor(target.army * 0.90));
+        const note = `${civ.name} sabotaged ${target.name} on the eve of the Convergence (army −10%).`;
+        this.chronicle.rivals.push(`Y${year}: ${note}`);
+        if (target === aeonPlayerCiv() && typeof showToast === 'function') showToast('🗡 ' + note, 4200);
+      } else {
+        st.readiness = Math.min(100, st.readiness + 12);
+        st.stability = Math.max(0, st.stability - 8);
+      }
+    }
+    this._updateHud(year);
+  },
+
+  _aiAllocations(year) {
+    const rng = this._rng();
+    for (const civ of aeonRivals()) {
+      const st = this.aiState[civ.side];
+      if (!st) continue;
+      const d = this._aiDoctrine(civ);
+      const lean = d ? d.resourceLean : 'balanced';
+      let pick;
+      if (rng.next() < 0.25) pick = rng.pick(['mil', 'civ', 'bal']);
+      else if (lean === 'military' || lean === 'expansion') pick = st.stability > 30 ? 'mil' : 'bal';
+      else if (lean === 'defense' || lean === 'wealth') pick = st.readiness < 70 ? 'civ' : 'bal';
+      else pick = (st.readiness < st.stability - 8) ? 'mil' : (st.stability < st.readiness - 8) ? 'civ' : 'bal';
+      if (pick === 'mil') {
+        st.readiness = Math.min(100, st.readiness + 10);
+        st.stability = Math.max(0, st.stability - 7);
+        civ.morale = Math.min(200, civ.morale + 4);
+      } else if (pick === 'civ') {
+        st.stability = Math.min(100, st.stability + 10);
+        st.readiness = Math.max(0, st.readiness - 7);
+        civ.stability = Math.min(200, civ.stability + 4);
+      } else {
+        st.readiness = Math.min(100, st.readiness + 3);
+        st.stability = Math.min(100, st.stability + 3);
+      }
+    }
   },
 
   _relScore(side) {
@@ -209,6 +278,8 @@ const ConvergenceSystem = {
     this._removeHud();
     this._proceed = proceed;
     this._playerMod = { armyMult: 1.0, moraleBonus: 0, mercy: null, heroUsed: false };
+    this._aiMods = {};
+    for (const r of aeonRivals()) this._aiMods[r.side] = { armyMult: 1.0, moraleBonus: 0, duel: null };
     this._phaseCoalition();
   },
 
@@ -259,7 +330,31 @@ const ConvergenceSystem = {
     const antag = antagSide && typeof Game !== 'undefined' ? Game.civs.find(c => c.side === antagSide) : null;
     if (antag) for (const e of enemies) if (e.side !== antagSide) antag.army += Math.floor((e.civ.army || 0) * 0.4);
 
+    this._aiCoalition();
     this._phaseDuel(tier);
+  },
+
+  // Each AI side fights its own Coalition Wars: same strength bands, same
+  // multipliers; the stance follows its doctrine.
+  _aiCoalition() {
+    const rng = this._rng();
+    for (const civ of aeonRivals()) {
+      const st = this.aiState[civ.side], mod = this._aiMods[civ.side];
+      if (!st || !mod) continue;
+      const d = this._aiDoctrine(civ);
+      const aggr = d ? d.aggression : 0.5;
+      const stance = aggr > 0.7 ? 'bold' : aggr < 0.4 ? 'defensive' : 'concentrate';
+      let strength = (st.readiness - 50) / 100;
+      if (stance === 'bold')           strength += rng.range(-0.18, 0.30);
+      else if (stance === 'defensive') strength += 0.05 - rng.range(0, 0.10);
+      else                             strength += rng.range(-0.05, 0.10);
+      let tier, mult;
+      if (strength > 0.18)       { tier = 'full strength';     mult = 1.15; }
+      else if (strength > -0.12) { tier = 'reduced strength';  mult = 0.95; }
+      else                       { tier = 'critical strength'; mult = 0.78; }
+      mod.armyMult *= mult;
+      this.chronicle.rivals.push(`Coalition Wars: ${civ.name} entered Phase II at ${tier} (${stance}).`);
+    }
   },
 
   _phaseDuel(tier) {
@@ -287,20 +382,48 @@ const ConvergenceSystem = {
   _resolveDuel(choice, hasHero) {
     const rng = this._rng();
     const p = choice.effect._p2;
-    let winChance = hasHero ? 0.68 : 0.48;
-    if (p === 'dirty') winChance += 0.15;
-    if (p === 'rally')  winChance = 0.5;   // no duel; neutral morale
-    const won = rng.next() < winChance;
 
-    if (p === 'rally') {
-      this._playerMod.moraleBonus += 6;
-      this.chronicle.phases.push('Champion\'s Duel: declined — the line was steadied instead.');
-    } else if (won) {
-      this._playerMod.moraleBonus += hasHero ? 28 : 18;
-      this.chronicle.phases.push(`Champion's Duel: WON${hasHero ? ' by the legendary hero' : ''} — a surge of morale.`);
-    } else {
-      this._playerMod.moraleBonus -= 16;
-      this.chronicle.phases.push('Champion\'s Duel: LOST — the host\'s heart sank.');
+    // Every side declares its duel stance; the AI picks by doctrine.
+    const rivals = aeonRivals().filter(r => this._aiMods[r.side]);
+    const stances = { player: p };
+    const chances = { player: (hasHero ? 0.68 : 0.48) + (p === 'dirty' ? 0.15 : 0) };
+    for (const r of rivals) {
+      const d = this._aiDoctrine(r);
+      const aggr = d ? d.aggression : 0.5;
+      const roll = rng.next();
+      const s = (d && d.honors < 0.45 && roll < 0.5) || roll < 0.15 ? 'dirty'
+              : roll > 0.9 ? 'rally' : 'honor';
+      stances[r.side] = s;
+      chances[r.side] = 0.48 + (s === 'dirty' ? 0.15 : 0) + (aggr > 0.9 ? 0.02 : 0);
+    }
+    const engaged = Object.keys(stances).filter(k => stances[k] !== 'rally');
+    let winner = null;
+    if (engaged.length === 2) {
+      // A single duel decides it: the better champion is favoured, not guaranteed.
+      const [a, b] = engaged;
+      const pa = Math.max(0.1, Math.min(0.9, 0.5 + chances[a] - chances[b]));
+      winner = rng.next() < pa ? a : b;
+    } else if (engaged.length > 2) {
+      const total = engaged.reduce((t, k) => t + chances[k], 0);
+      let roll = rng.next() * total;
+      for (const k of engaged) { roll -= chances[k]; if (roll <= 0) { winner = k; break; } }
+      winner = winner || engaged[engaged.length - 1];
+    } else if (engaged.length === 1) {
+      winner = rng.next() < chances[engaged[0]] ? engaged[0] : null; // dueling an empty field
+    }
+
+    const applyDuel = (key, mod, hero) => {
+      if (stances[key] === 'rally') { mod.moraleBonus += 6; return 'rally'; }
+      if (winner === key) { mod.moraleBonus += hero ? 28 : 18; return 'won'; }
+      mod.moraleBonus -= 16; return 'lost';
+    };
+    const res = applyDuel('player', this._playerMod, hasHero);
+    if (res === 'rally')      this.chronicle.phases.push('Champion\'s Duel: declined — the line was steadied instead.');
+    else if (res === 'won')   this.chronicle.phases.push(`Champion's Duel: WON${hasHero ? ' by the legendary hero' : ''} — a surge of morale.`);
+    else                      this.chronicle.phases.push('Champion\'s Duel: LOST — the host\'s heart sank.');
+    for (const r of rivals) {
+      const rr = applyDuel(r.side, this._aiMods[r.side], false);
+      this.chronicle.rivals.push(`Champion's Duel: ${r.name} ${rr === 'rally' ? 'declined' : rr.toUpperCase()}.`);
     }
     this._phaseLastStand();
   },
@@ -350,8 +473,17 @@ const ConvergenceSystem = {
       else { this._playerMod.moraleBonus += 12; this._playerMod.mercy = 'defiant'; this.chronicle.phases.push('Last Stand: went down fighting for legend.'); }
     }
 
-    // Apply the accumulated phase results to the player's actual state, then
+    // The AI sides face their own Last Stand with the same options and numbers.
+    this._aiLastStand();
+
+    // Apply the accumulated phase results to every civ's actual state, then
     // run the unchanged battle resolution + visualization.
+    for (const r of aeonRivals()) {
+      const m = this._aiMods[r.side];
+      if (!m) continue;
+      r.army = Math.max(1, Math.floor(r.army * m.armyMult));
+      r.morale = Math.max(0, Math.min(200, r.morale + m.moraleBonus));
+    }
     if (player) {
       player.army = Math.max(1, Math.floor(player.army * this._playerMod.armyMult));
       player.morale = Math.max(0, Math.min(200, player.morale + this._playerMod.moraleBonus));
@@ -363,13 +495,42 @@ const ConvergenceSystem = {
     if (typeof this._proceed === 'function') this._proceed();
   },
 
-  // Rough projection of whether the player would win right now.
-  _projectWinning() {
-    const player = aeonPlayerCiv();
-    if (!player || typeof computeBattlePower !== 'function') return true;
-    let myPower = computeBattlePower(player, true) * this._playerMod.armyMult;
+  _aiLastStand() {
+    const rng = this._rng();
+    for (const civ of aeonRivals()) {
+      const mod = this._aiMods[civ.side];
+      if (!mod) continue;
+      const winning = this._projectWinning(civ);
+      const d = this._aiDoctrine(civ);
+      let p;
+      if (winning) {
+        mod.armyMult *= 1.05;
+        p = 'victorious';
+      } else {
+        const aggr = d ? d.aggression : 0.5;
+        const roll = rng.next();
+        if (aggr > 0.7 || roll < 0.3)      p = 'defiance';
+        else if (roll < 0.7 || aggr < 0.4) p = 'sacrifice';
+        else                               p = 'surrender';
+        if (p === 'sacrifice')      { mod.armyMult *= 1.18; mod.moraleBonus += 20; }
+        else if (p === 'surrender') { mod.armyMult *= 0.85; }
+        else                        { mod.moraleBonus += 12; }
+      }
+      this.chronicle.rivals.push(`Last Stand: ${civ.name} — ${p}.`);
+    }
+  },
+
+  // Rough projection of whether `civ` (default: the player) would win right now.
+  _projectWinning(civ) {
+    const me = civ || aeonPlayerCiv();
+    if (!me || typeof computeBattlePower !== 'function') return true;
+    const modOf = c => (c === aeonPlayerCiv() ? this._playerMod : (this._aiMods && this._aiMods[c.side])) || { armyMult: 1 };
+    const myPower = computeBattlePower(me, me === aeonPlayerCiv()) * modOf(me).armyMult;
     let best = 0;
-    for (const r of aeonRivals()) best = Math.max(best, computeBattlePower(r.civ || r, false));
+    for (const o of Game.civs) {
+      if (o === me) continue;
+      best = Math.max(best, computeBattlePower(o.civ || o, false) * modOf(o).armyMult);
+    }
     return myPower >= best * 0.95;
   },
 
