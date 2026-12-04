@@ -71,7 +71,7 @@
 /* ---------- Crisis / Convergence modal ---------- */
 .crisis-overlay {
   position: fixed; inset: 0; z-index: 40; display: none;
-  align-items: center; justify-content: center;
+  align-items: flex-start; justify-content: center; padding-top: 11vh; overflow-y: auto;
   background: rgba(5, 7, 12, .82); backdrop-filter: blur(3px);
   animation: crisisFade .3s ease;
 }
@@ -86,7 +86,16 @@
 .crisis-year { font-family: 'Share Tech Mono', monospace; color: #7f8aa3; letter-spacing: .22em; font-size: 13px; text-align: center; }
 .crisis-title { font-family: 'Cinzel', serif; font-size: 30px; color: #f0e6cf; text-align: center; margin: 6px 0 16px; text-shadow: 0 2px 16px rgba(0, 0, 0, .5); }
 .crisis-flavor { font-family: var(--font-ui, sans-serif); color: #c2cad8; line-height: 1.62; font-size: 15px; margin: 0 0 22px; white-space: pre-line; }
-.crisis-choices { display: flex; flex-direction: column; gap: 11px; }
+.crisis-choices { display: flex; flex-direction: column; gap: 11px; min-height: 246px; align-content: flex-start; }
+.crisis-flavor { height: 9.6em; overflow-y: auto; }
+.crisis-choice { min-height: 70px; box-sizing: border-box; }
+.crisis-clock { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font-family: 'Share Tech Mono', monospace; letter-spacing: .2em; font-size: 14px; color: #c9d2e4; background: rgba(15, 19, 28, .9); border: 1px solid var(--feat-line); border-radius: 20px; padding: 6px 18px; }
+.crisis-clock b { color: var(--feat-gold); font-size: 18px; }
+.crisis-auto { display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; font-size: 12.5px; color: #93a0b8; cursor: pointer; }
+.crisis-auto[hidden] { display: none; }
+.crisis-auto em { color: #6d7893; font-style: normal; }
+.autochoice-badge { position: fixed; top: 10px; right: 14px; z-index: 41; cursor: pointer; font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: .06em; color: var(--feat-gold); background: rgba(15, 19, 28, .92); border: 1px solid rgba(232, 198, 106, .5); border-radius: 14px; padding: 5px 12px; }
+.autochoice-badge:hover { background: #222a3d; }
 .crisis-choice {
   text-align: left; padding: 13px 17px; cursor: pointer; color: #e9eef7;
   background: var(--feat-card2); border: 1px solid var(--feat-line); border-radius: 9px;
@@ -255,6 +264,8 @@ body.campaign-setup .setup-grid { grid-template-columns: 1fr 1fr; max-width: 760
 
 /* Mobile niceties */
 body.mobile .crisis-card { padding: 22px 20px; }
+body.mobile .crisis-overlay { padding-top: 7vh; }
+body.mobile .crisis-flavor { height: 11em; }
 body.mobile .crisis-title { font-size: 24px; }
 body.mobile .diplo-panel { width: 70vw; }
 body.mobile .convergence-hud { width: 200px; }

@@ -35,6 +35,7 @@ const CrisisSystem = {
     this.injected = [];
     this._modalOpen = false;
     this._pending = null;
+    if (typeof AutoChoice !== 'undefined') AutoChoice.reset();
     // Active only when enabled, a library is present, and this is not a
     // deterministic multiplayer replay (choices aren't encoded in the shared
     // seed, so interactive crises would desync the two players).
@@ -177,11 +178,16 @@ const CrisisSystem = {
     el.id = 'crisis-overlay';
     el.className = 'crisis-overlay';
     el.innerHTML = `
+      <div class="crisis-clock" id="crisis-clock">YEAR <b id="crisis-clock-year">0</b> <span id="crisis-clock-max"></span></div>
       <div class="crisis-card" role="dialog" aria-modal="true">
         <div class="crisis-year">YEAR <span id="crisis-year-num">0</span></div>
         <h2 class="crisis-title" id="crisis-title"></h2>
         <p class="crisis-flavor" id="crisis-flavor"></p>
         <div class="crisis-choices" id="crisis-choices"></div>
+        <label class="crisis-auto" id="crisis-auto" hidden>
+          <input type="checkbox" id="crisis-auto-cb">
+          <span>Repeat my choice automatically next time <em>(you can switch this off from the badge at the top)</em></span>
+        </label>
       </div>`;
     document.body.appendChild(el);
     return el;
@@ -190,23 +196,49 @@ const CrisisSystem = {
   _openModal(ev, year) {
     this._modalOpen = true;
     this._pending = { event: ev, year };
+    this.presentChoices({
+      year, title: ev.title, flavor: ev.flavor, choices: ev.choices,
+    }, (idx) => this._choose(idx));
+    if (typeof Sfx !== 'undefined' && Sfx.ageUp) { try { Sfx.ageUp(); } catch (_) {} }
+  },
+
+  // Shared modal renderer for crisis + Convergence popups. Layout is fixed so
+  // choice buttons sit in the same spot every time, the current year stays
+  // visible in a header clock, and an accidental double-click right after a
+  // popup appears is ignored. opts.autoKey (optional) enables the
+  // "repeat my choice automatically" toggle for repeatable decisions.
+  presentChoices(opts, onPick) {
     const el = this._ensureModal();
-    el.querySelector('#crisis-year-num').textContent = year;
-    el.querySelector('#crisis-title').textContent = ev.title;
-    el.querySelector('#crisis-flavor').textContent = ev.flavor || '';
+    const card = el.querySelector('.crisis-card');
+    if (card) card.className = 'crisis-card ' + (opts.cls || '');
+    el.querySelector('#crisis-year-num').textContent = opts.year;
+    el.querySelector('#crisis-clock-year').textContent = opts.year;
+    const mx = (typeof Game !== 'undefined' && Game.maxYear) ? Game.maxYear : '';
+    el.querySelector('#crisis-clock-max').textContent = mx ? '/ ' + mx : '';
+    el.querySelector('#crisis-title').textContent = opts.title;
+    el.querySelector('#crisis-flavor').textContent = opts.flavor || '';
+    const auto = el.querySelector('#crisis-auto');
+    const cb = el.querySelector('#crisis-auto-cb');
+    auto.hidden = !opts.autoKey;
+    cb.checked = false;
     const choicesEl = el.querySelector('#crisis-choices');
     choicesEl.innerHTML = '';
-    ev.choices.forEach((choice, idx) => {
+    const shownAt = Date.now();
+    opts.choices.forEach((choice, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'crisis-choice';
       btn.innerHTML = `<span class="cc-label">${escapeHtml(choice.label)}</span>` +
                       `<span class="cc-hint">${escapeHtml(choice.hint || '')}</span>`;
-      btn.addEventListener('click', () => this._choose(idx));
+      btn.addEventListener('click', () => {
+        // Swallow clicks meant for the previous popup.
+        if (Date.now() - shownAt < 650) return;
+        if (opts.autoKey && cb.checked) AutoChoice.remember(opts.autoKey, idx);
+        onPick(idx, choice);
+      });
       choicesEl.appendChild(btn);
     });
     el.classList.add('show');
-    if (typeof Sfx !== 'undefined' && Sfx.ageUp) { try { Sfx.ageUp(); } catch (_) {} }
   },
 
   _choose(idx) {
@@ -222,6 +254,29 @@ const CrisisSystem = {
     if (el) el.classList.remove('show');
     this._modalOpen = false;
     this._pending = null;
+  },
+};
+
+// "Repeat my choice" store for repeatable decisions (e.g. the Convergence
+// surplus). Off by default; session-only, never saved. Reset each new game.
+const AutoChoice = {
+  last: {},
+  on: false,
+  reset() { this.last = {}; this.on = false; this._badge(); },
+  remember(key, idx) { this.last[key] = idx; this.on = true; this._badge(); },
+  // Returns the remembered choice index for key, or null.
+  recall(key) { return (this.on && this.last[key] !== undefined) ? this.last[key] : null; },
+  off() { this.on = false; this._badge(); },
+  _badge() {
+    let b = document.getElementById('autochoice-badge');
+    if (!this.on) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement('button');
+      b.id = 'autochoice-badge'; b.type = 'button'; b.className = 'autochoice-badge';
+      b.addEventListener('click', () => AutoChoice.off());
+      document.body.appendChild(b);
+    }
+    b.textContent = 'Auto-repeat choices: ON  ✕ turn off';
   },
 };
 
@@ -253,5 +308,6 @@ function applyCrisisEffect(civ, effect) {
 
 if (typeof window !== 'undefined') {
   window.CrisisSystem = CrisisSystem;
+  window.AutoChoice = AutoChoice;
   window.applyCrisisEffect = applyCrisisEffect;
 }

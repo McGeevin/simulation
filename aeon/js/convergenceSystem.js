@@ -2,7 +2,7 @@
 // AEON :: THE CONVERGENCE  (Feature 5)
 // A 300-year buildup (scaled to run length) culminating in a 3-phase final
 // battle. Announcement at 70% of the run, warnings every 5% after, a
-// readiness-vs-stability allocation choice every 2.5%, then Coalition Wars →
+// readiness-vs-stability allocation choice every 5%, then Coalition Wars →
 // Champion's Duel → Last Stand at the end.
 //
 // The phases adjust the PLAYER civ's existing state (army / morale) and then
@@ -37,10 +37,10 @@ const ConvergenceSystem = {
     this._modalOpen = false;
     this.chronicle = { phases: [], allocations: 0 };
 
-    // Warnings at 75/80/85/90/95%; allocations every 2.5% from 70%.
+    // Warnings at 75/80/85/90/95%; allocations every 5% (72.5%, 77.5%, ...).
     this.warningYears = new Set([0.75, 0.80, 0.85, 0.90, 0.95].map(f => Math.round(maxY * f)));
     this.allocYears = new Set();
-    for (let f = 0.725; f < 1.0; f += 0.025) this.allocYears.add(Math.round(maxY * f));
+    for (let f = 0.725; f < 1.0; f += 0.05) this.allocYears.add(Math.round(maxY * f));
     this.firedWarnings = new Set();
     this.firedAllocs = new Set();
   },
@@ -98,7 +98,7 @@ const ConvergenceSystem = {
     });
     const remaining = (typeof Game !== 'undefined' ? Game.maxYear : 1000) - year;
     this._modal({
-      cls: 'convergence-warn',
+      cls: 'convergence-warn', autoKey: 'conv-warning',
       year, title: 'Convergence Warning',
       flavor: `${remaining} years remain. Your spies report on the gathering storm:\n\n${lines.join('\n')}`,
       choices: [
@@ -131,7 +131,7 @@ const ConvergenceSystem = {
   _allocation(year) {
     this.chronicle.allocations++;
     this._modal({
-      cls: 'convergence-alloc',
+      cls: 'convergence-alloc', autoKey: 'conv-alloc',
       year, title: 'Where Goes the Surplus?',
       flavor: `Another year's surplus is gathered. The generals and the governors both have their hands out. Readiness ${Math.round(this.readiness)} · Stability ${Math.round(this.stability)}.`,
       choices: [
@@ -375,34 +375,34 @@ const ConvergenceSystem = {
 
   // ── Generic modal (reused by every Convergence step) ────────
   _modal(opts, onChoose) {
+    // Repeat-my-choice: if the player opted in and this decision kind has a
+    // remembered answer, apply it without interrupting.
+    if (opts.autoKey && typeof AutoChoice !== 'undefined') {
+      const idx = AutoChoice.recall(opts.autoKey);
+      if (idx !== null && opts.choices[idx]) {
+        const choice = opts.choices[idx];
+        if (typeof logEvent === 'function') {
+          const p = aeonPlayerCiv();
+          if (p) logEvent(p.side, opts.year, `${opts.title} — ${choice.label} (repeated)`, 'major');
+        }
+        if (onChoose) onChoose(idx, choice);
+        return;
+      }
+    }
     this._modalOpen = true;
-    let el = document.getElementById('crisis-overlay');
-    if (typeof CrisisSystem !== 'undefined' && CrisisSystem._ensureModal) el = CrisisSystem._ensureModal();
-    if (!el) { // ultra-fallback: auto-pick first choice
+    if (typeof CrisisSystem === 'undefined' || !CrisisSystem.presentChoices) { // ultra-fallback
       this._modalOpen = false; if (onChoose) onChoose(0, opts.choices[0]); return;
     }
-    const card = el.querySelector('.crisis-card');
-    if (card) card.className = 'crisis-card ' + (opts.cls || '');
-    el.querySelector('#crisis-year-num').textContent = opts.year;
-    el.querySelector('#crisis-title').textContent = opts.title;
-    el.querySelector('#crisis-flavor').textContent = opts.flavor || '';
-    const choicesEl = el.querySelector('#crisis-choices');
-    choicesEl.innerHTML = '';
-    opts.choices.forEach((choice, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'crisis-choice';
-      btn.innerHTML = `<span class="cc-label">${escapeHtml(choice.label)}</span>` +
-                      `<span class="cc-hint">${escapeHtml(choice.hint || '')}</span>`;
-      btn.addEventListener('click', () => {
-        this._modalOpen = false;
+    CrisisSystem.presentChoices(opts, (idx, choice) => {
+      this._modalOpen = false;
+      const el = document.getElementById('crisis-overlay');
+      if (el) {
         el.classList.remove('show');
+        const card = el.querySelector('.crisis-card');
         if (card) card.className = 'crisis-card';
-        if (onChoose) onChoose(idx, choice);
-      });
-      choicesEl.appendChild(btn);
+      }
+      if (onChoose) onChoose(idx, choice);
     });
-    el.classList.add('show');
   },
 };
 
