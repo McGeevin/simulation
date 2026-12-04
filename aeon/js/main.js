@@ -182,10 +182,13 @@ function init() {
   // === AEON ADDITION - MAIN MENU INIT - END ===
 }
 
-function startSim() {
+// `loadedConfig` is only passed by SaveSystem when restoring a saved run; the
+// click handler passes an Event (no `.world`), which falls through to the DOM.
+function startSim(loadedConfig) {
   if (typeof Sfx !== 'undefined') Sfx.unlock(); // first user gesture → enable audio
 
-  const config = readConfig();
+  const isLoad = !!(loadedConfig && loadedConfig.world);
+  const config = isLoad ? loadedConfig : readConfig();
   Game.config = config;
 
   const players = config.world.players || 2;
@@ -194,7 +197,7 @@ function startSim() {
 
   // Async multiplayer: derive a shared seed from the combined config so both
   // players, holding the identical config, produce a bit-for-bit identical run.
-  if (typeof MP !== 'undefined' && MP.active) {
+  if (!isLoad && typeof MP !== 'undefined' && MP.active) {
     config.world.seed = hashConfigToSeed(config);
     if (MP.role === 'accepter') {
       // Rewrite the URL to encode BOTH sides and hand it back to the challenger.
@@ -286,6 +289,9 @@ function startSim() {
     for (const c of Game.civs) updatePanel(c);
     renderLegend(Game.civs);
 
+    // Restoring a save: fast-forward the freshly built run to the saved year.
+    if (Game._pendingLoad && typeof SaveSystem !== 'undefined') SaveSystem.finishLoad();
+
     Game.lastFrameTime = performance.now();
     requestAnimationFrame(gameLoop);
   });
@@ -309,9 +315,15 @@ function updateAllPanels() {
 function aeonInitRun() {
   if (typeof gameConfig === 'undefined') return;
 
-  // Which side the human plays (from the injected "Play As" selector).
+  // Save/Load: reset the decision log (or adopt the loaded one) before any
+  // feature module reads its inputs.
+  if (typeof SaveSystem !== 'undefined') SaveSystem.beginRun();
+
+  // Which side the human plays (from the injected "Play As" selector, or the
+  // save being restored).
   const playAs = document.getElementById('play-as');
-  gameConfig.playerSide = (playAs && playAs.value) ? playAs.value : 'A';
+  gameConfig.playerSide = (Game._pendingLoad && Game._pendingLoad.playerSide) ||
+                          ((playAs && playAs.value) ? playAs.value : 'A');
   if (!Game.civs.some(c => c.side === gameConfig.playerSide)) gameConfig.playerSide = 'A';
 
   // Dedicated deterministic RNG for the feature systems (keeps civ RNGs intact).

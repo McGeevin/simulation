@@ -21,23 +21,101 @@ Then open `http://localhost:8000` in your browser.
 
 **Option 3 — VS Code:** Install the **Live Server** extension, right-click `index.html`, "Open with Live Server".
 
+The 3D map and 3D battle load **Babylon.js from a CDN** (`cdn.jsdelivr.net`), so the first load needs internet. If Babylon or WebGL is unavailable AEON falls back to the 2D canvas renderer automatically — everything still works.
+
+## Testing
+
+No dependencies and no build step — just Node 20+ (the tests use the built-in `node:test` runner):
+
+```bash
+cd aeon
+node --test tests/*.test.js      # the full suite (~1s)
+node --test tests/save.test.js   # one file
+node test-sim.js                 # the original 1000-year smoke script (prints a summary, asserts nothing)
+```
+
+The suite loads the **real game scripts** into a Node `vm` context with a small stub DOM (`tests/helpers/env.js`), so it exercises the same code the browser runs — including the modal flows, which are "clicked" through the stub buttons. Tests assert **invariants, not balance numbers** (determinism, value bounds, ordering, round-trips, references between data tables), so retuning `data.js` or the crisis library doesn't break them; a failure means something structural changed.
+
+| File | Covers |
+| --- | --- |
+| `data.test.js` | Catalogue integrity: requirement lists point at real races/focuses, tech ages ascend, every race has a legal build, crisis-event schema + chains, doctrines |
+| `sim.test.js` | RNG determinism, yearly sim health across every race/focus/government/biome, map generation, 3-civ runs |
+| `battle.test.js` | 1v1 and 1v1v1 resolution: consistent winner, casualty ordering, luck band, explainable breakdowns |
+| `crisis.test.js` | Crisis effects, firing interval/windows (scaled to run length), chains, auto-resolve reproducibility, injection |
+| `diplomacy.test.js` | Relationship memory, grievances/debts, alliances & trade pacts, grudge wars, betrayals, renegotiation |
+| `convergence.test.js` | Buildup schedule scaling, warnings/allocations, all 27 paths through the 3-phase final battle |
+| `campaign.test.js` | Ladder data legality for every horizon, round win/lose/complete transitions, persistence, power forecast |
+| `legacy.test.js` | Chronicles, Remnant races, cultural memory, Ironman UI lock |
+| `save.test.js` | Save → load reproduces the exact world and the same future; autosave; Ironman rules; corrupt/stale saves |
+
+## Save / Load
+
+AEON runs are deterministic, so a save stores **no world state** — just the setup config, the seed, the option flags, the current year, and an ordered log of every crisis / Convergence choice you made (with the year of each). Loading rebuilds the run from the seed and fast-forwards it, feeding your recorded choices back in at the same years. Saves are a few hundred bytes.
+
+- **💾 Save** in the sim header opens a dialog with an **Autosave** slot (written after every decision you make) and **3 manual slots**. The sim pauses while it's open.
+- **Continue** on the main menu lists the same slots and loads one. A loaded run starts **paused** at the saved year.
+- You can't save while a decision modal is open, once the final battle starts, or in a challenge-link match. **Ironman** has no manual slots; its autosave is deleted when loaded, so reloading can't undo a mistake.
+- Each save carries a checksum of the world. If the game's balance changes after a save was made, the replay no longer matches — the load still works, but warns that the world differs from the one you saved.
+- Past-run Chronicles (Legacy World) are snapshotted at run start, so a save keeps replaying against the history it started with.
+
+Slots live in `localStorage` under `aeon_saves`; options, chronicles and campaign progress use `aeon_options`, `aeon_chronicles` and `aeon_campaign`.
+
 ## File Map
 
 ```
 aeon/
-├── index.html          Entry point + DOM structure
+├── index.html            Entry point + DOM structure (script order matters — see the bottom of the file)
+├── battle3d.html         Standalone Babylon.js 3D battle proof-of-concept
+├── test-sim.js           Original 1000-year smoke script
+├── tests/                Node test suite (see Testing) + helpers/env.js (headless harness)
+├── assets/characters/    3D character models used by the battle
 ├── css/
-│   └── style.css       All styling
+│   ├── style.css         Base styling
+│   └── features.css      Menu, crisis/convergence modals, diplomacy panel, campaign, save dialog
 └── js/
-    ├── data.js         Game data: races, focuses, weapons, biomes, tech ages, events
-    ├── rng.js          Seeded RNG (mulberry32) for deterministic runs
-    ├── map.js          Map generation, territory expansion, settlements
-    ├── sim.js          Yearly tick: population, resources, tech, events, disasters
-    ├── render.js       Canvas rendering: map + timeline
-    ├── battle.js       Battle resolution + visualizer
-    ├── ui.js           Setup screen wiring, panel updates, event log
-    └── main.js         Orchestrator: game loop, screen transitions
+    ├── — core simulation —
+    ├── data.js           Races, focuses, weapons, governments, biomes, tech ages, random events
+    ├── rng.js            Seeded RNG (mulberry32) — every run is a function of its seed
+    ├── map.js            Map generation, territory expansion, settlements
+    ├── sim.js            Yearly tick: population, resources, tech, events, disasters
+    ├── battle.js         Final-battle resolution (1v1 and 1v1v1) + 2D visualizer
+    ├── — rendering & UI —
+    ├── render.js         2D canvas renderer (map + timeline) — the fallback
+    ├── render3d.js       Babylon.js aerial 3D renderer (same interface as render.js)
+    ├── battle3d.js       Babylon.js 3D battle, lazy-loaded
+    ├── audio.js          Procedural Web Audio sound effects (no asset files)
+    ├── ui.js             Setup screen, panels, event log, codex, challenge-link multiplayer
+    ├── main.js           Orchestrator: game loop, screen transitions, feature wiring
+    ├── — feature systems (each optional; absent or disabled = original behaviour) —
+    ├── gameConfig.js     Single source of truth for feature toggles (+ persisted Options)
+    ├── mainMenu.js       Main menu: New Game (Sandbox / Ironman / Legacy / Campaign), Continue, Options
+    ├── crisisEventLibrary.js  The crisis events (data)
+    ├── crisisEvents.js   Crisis engine: interval, windows, chains, choice modal
+    ├── aiDoctrines.js    Rival personalities that bias diplomacy, the Convergence and the final battle
+    ├── diplomacyMemory.js  Rivals remember what you do: grudges, alliances, trade pacts
+    ├── convergenceSystem.js  The late-game buildup and 3-phase final battle
+    ├── legacySystem.js   Ironman + Chronicles + Legacy World (carry-over between runs)
+    ├── campaignLibrary.js  Imperial Campaign content (story arc + rival ladders)
+    ├── campaignSystem.js   Imperial Campaign flow
+    └── saveSystem.js     Save / Load (see above)
 ```
+
+**Script order** (`index.html`): the core and rendering scripts, then `main.js`, then the feature systems. Feature modules only talk to the base game through a few hook points in `main.js` (`aeonInitRun`, `aeonYearHook`, `aeonResumeSim`, the battle hand-off, and the round-end callback), and each is guarded with `typeof X !== 'undefined'`.
+
+## Game Modes & Feature Systems
+
+Pick a mode from the main menu; the **Options** panel toggles the systems below (they persist in `localStorage`).
+
+- **Sandbox** — the classic setup screen: choose both (or all three) sides and watch.
+- **Imperial Campaign** (*Ascendant Conqueror*) — a 10-round ladder. Build one civilization and keep it while fighting ten progressively stronger real builds, each with a story beat and a doctrine. Win to climb; lose and the ascent restarts. Crises and the Convergence are off here; the scripted rival is the climax. Content lives in `campaignLibrary.js` (the ladders were taken from a balance sweep — if you rebalance `data.js`, regenerate them; `campaign.test.js` fails if a rung stops being a legal build).
+- **Ironman** — no manual saves, no bailing to setup, and a Chronicle is written when the run ends.
+- **Legacy World** — a new run carries forward the marks of past ones: ruins on the map, defeated races returning as weakened **Remnants**, and a cultural memory (mercy breeds goodwill, brutality breeds fear) that shifts rivals' opening stance.
+- **Crisis Events** — every 50/75/100 years (scaled to run length) a modal puts a dilemma to *your* civilization (the "Play As" side). Choices change population, army, knowledge, resources, stability/morale and relationships; some set flags that arm follow-up events 100–200 years later.
+- **AI Doctrines** — each rival gets a personality (Expansionist, Theocratic, Isolationist, Mercantile, Warmonger, Survivalist) that biases diplomacy and the final battle. Rivals don't take turn-by-turn actions; doctrines are a modifier layer over the base sim.
+- **Diplomacy with Memory** — each rival tracks a relationship score, grievances, debts, an alliance with a loyalty meter, and a trade pact. Old grievances become *grudge wars*, frayed alliances *betray* you, expiring pacts must be *renegotiated* — all surfaced as crisis events.
+- **The Convergence** — from 70% of the run a countdown begins, with periodic warnings (sabotage / court an ally / arm) and readiness-vs-stability allocations. The final battle then plays as Coalition Wars → Champion's Duel → Last Stand, adjusting your army and morale before the normal battle resolution.
+
+**Determinism rule:** every system draws randomness from the seeded RNG (`Game._aeonRng`, forked from the run seed), never `Math.random`, so a run is reproducible from `seed + choices`. (`Math.random` is used only for cosmetics such as battle visuals and ambient citizens.) Challenge-link multiplayer runs disable the interactive systems, since choices aren't encoded in the shared seed.
 
 ## What's Implemented
 
@@ -117,14 +195,14 @@ aeon/
 
 - Browser tabs in the background throttle `requestAnimationFrame`, so the sim pauses if you switch away. Come back and it resumes.
 - At MAX speed, individual frames may simulate 50 years each. Rendering looks choppy but that's intentional (time-blur).
-- No save/load — use the seed to reproduce a run.
+- Loading a save replays the run from year 1, so very long runs (10,000 years, huge map) take a couple of seconds to restore.
+- Saves record decisions, not state: a save made on an older balance version loads with a warning and may not match the world you saved.
 - Constructs have a unique growth model: they need metal + knowledge to build new units. They can stall if either resource is depleted.
 
 ## Next Steps If You Want to Extend
 
 - Replace canvas-drawn shapes with actual sprite sheets in `assets/`
-- Add sound effects (battle clash, age-up jingle)
-- Diplomatic actions pre-battle (trade, alliance, vassalage)
+- Player-initiated diplomacy (today relationships change through crisis choices)
 - Four-or-more-way maps (the engine and renderer already generalise to N sides — it's mostly UI/layout work)
-- Save run summaries to clipboard
+- Periodic autosave between decisions (today it saves after each choice)
 - More tech-age-specific unit visuals during battle
